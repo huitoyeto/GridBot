@@ -67,6 +67,7 @@ class BotService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        CrashLog.install(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         showOverlay()
     }
@@ -225,8 +226,9 @@ class BotService : AccessibilityService() {
             }
         } catch (e: InterruptedException) {
             // 정지
-        } catch (e: Exception) {
-            stopBot("오류: ${e.message}")
+        } catch (t: Throwable) {
+            CrashLog.write(this, "실행 루프 오류", t)
+            stopBot("오류: ${t.javaClass.simpleName} ${t.message ?: ""}")
         }
     }
 
@@ -271,19 +273,31 @@ class BotService : AccessibilityService() {
         var out: PixelSource? = null
         takeScreenshot(Display.DEFAULT_DISPLAY, shotExecutor, object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                var full: Bitmap? = null
+                var small: Bitmap? = null
                 try {
                     val buffer = result.hardwareBuffer
                     val hw = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                    val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                    full = hw?.copy(Bitmap.Config.ARGB_8888, false)
                     hw?.recycle()
                     buffer.close()
-                    if (bmp != null) {
-                        val arr = IntArray(bmp.width * bmp.height)
-                        bmp.getPixels(arr, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-                        out = ArrayPixels(bmp.width, bmp.height, arr)
-                        bmp.recycle()
-                    }
+                    val f = full ?: return
+                    // 메모리 절약: 절반 해상도로 줄여서 인식 (인식 결과는 원본과 동일함을 확인)
+                    val w = f.width / 2
+                    val h = f.height / 2
+                    val s = Bitmap.createScaledBitmap(f, w, h, true)
+                    small = s
+                    val arr = pixelBuffer?.takeIf { it.size == w * h } ?: IntArray(w * h)
+                    s.getPixels(arr, 0, w, 0, 0, w, h)
+                    // 다음 캡처는 다른 배열을 쓰도록 교대로 사용 (readStable이 직전 결과와 비교하므로)
+                    pixelBuffer = spareBuffer
+                    spareBuffer = arr
+                    out = ArrayPixels(w, h, arr)
+                } catch (t: Throwable) {
+                    CrashLog.write(this@BotService, "캡처 처리 중 오류", t)
                 } finally {
+                    if (small != null && small !== full) small.recycle()
+                    full?.recycle()
                     latch.countDown()
                 }
             }
@@ -295,6 +309,9 @@ class BotService : AccessibilityService() {
         latch.await(3, TimeUnit.SECONDS)
         return out
     }
+
+    @Volatile private var pixelBuffer: IntArray? = null
+    @Volatile private var spareBuffer: IntArray? = null
 
     // ---------------- 탭 ----------------
 

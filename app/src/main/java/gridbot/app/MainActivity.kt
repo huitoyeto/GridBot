@@ -14,6 +14,7 @@ import android.widget.TextView
 class MainActivity : Activity() {
 
     private lateinit var state: TextView
+    private lateinit var crash: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +47,16 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
 
+        crash = TextView(this).apply {
+            textSize = 11f
+            setTextIsSelectable(true)
+            setPadding(0, pad, 0, 0)
+        }
+        val clear = Button(this).apply {
+            text = "오류 기록 지우기"
+            setOnClickListener { CrashLog.clear(this@MainActivity); onResume() }
+        }
+
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
@@ -54,6 +65,8 @@ class MainActivity : Activity() {
             addView(guide)
             addView(state)
             addView(open)
+            addView(crash)
+            addView(clear)
         })
     }
 
@@ -62,5 +75,8 @@ class MainActivity : Activity() {
         val on = BotService.instance != null
         state.text = if (on) "✅ 접근성 서비스 켜짐 — 게임 화면으로 가세요" else "⛔ 접근성 서비스 꺼짐"
         state.setTextColor(if (on) Color.rgb(46, 140, 60) else Color.rgb(200, 50, 50))
+        val log = CrashLog.read(this)
+        crash.text = if (log == null) "오류 기록 없음" else "⚠ 마지막 오류 기록 (이 화면을 캡처해서 보내주세요)\n\n$log"
+        crash.setTextColor(if (log == null) Color.GRAY else Color.rgb(180, 40, 40))
     }
 }

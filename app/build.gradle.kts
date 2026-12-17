@@ -11,8 +11,8 @@ android {
         applicationId = "com.ytg.gridbot"
         minSdk = 30          // 접근성 화면 캡처(takeScreenshot)는 안드로이드 11 이상
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     // 고정 서명키: 빌드마다 서명이 바뀌면 업데이트 설치가 막히므로 저장소에 둔 키를 사용
