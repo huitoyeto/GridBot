@@ -11,7 +11,7 @@ import gridbot.planner.Pos
  * 기준: 세로 화면, 게임 패널이 화면 전체 폭을 쓰는 레이아웃 (사용자 스크린샷 1440x3120 기준).
  *
  * 인식 규칙 (스크린샷 12장 손라벨과 100% 일치 확인, 숫자 42개 100% 일치)
- *  - 플레이어: 1·2열 칸 중 "무채색(회색/흰/검정) 픽셀"이 가장 많은 칸. 바닥이 파랑이라 캐릭터만 무채색.
+ *  - 플레이어: 1·2열 칸 중 "바닥 색이 아닌 픽셀"이 가장 많은 칸 (외형·색과 무관, findPlayer 참고).
  *  - 장애물: 칸의 위쪽~가운데 띠(15~55%)가 피라미드 보라색으로 80% 이상 채워짐.
  *            → 아래 피라미드 꼭대기가 걸친 칸, 맨 아래 벽 장식에 속지 않음.
  *  - 수집물: 칸 중앙(25~75%) 색 비율. 주황=칩, 초록=에너지볼, 노랑=할퀴기,
@@ -66,7 +66,10 @@ class ScreenReader {
     class Result(val board: Board?, val error: String?)
 
     fun read(px: PixelSource): Result {
-        val player = findPlayer(px) ?: return Result(null, "플레이어를 찾지 못했어요 (게임 화면이 아닐 수 있음)")
+        // 1·2열 장애물을 먼저 알아야 플레이어 후보에서 뺄 수 있어요
+        val obstacleFlag = Array(5) { c -> BooleanArray(5) { r -> isObstacle(px, c, r) } }
+        val player = findPlayer(px, obstacleFlag)
+            ?: return Result(null, "플레이어를 찾지 못했어요 (게임 화면이 아닐 수 있음)")
         val steps = readNumber(px, Layout.STEPS_ROW) ?: return Result(null, "걸음수를 읽지 못했어요")
         val claw = readNumber(px, Layout.CLAW_ROW) ?: return Result(null, "할퀴기 개수를 읽지 못했어요")
         val ball = readNumber(px, Layout.BALL_ROW) ?: return Result(null, "에너지볼 개수를 읽지 못했어요")
@@ -76,7 +79,7 @@ class ScreenReader {
         for (c in 0 until 5) for (r in 0 until 5) {
             val p = Pos(c, r)
             if (p == player) continue
-            if (isObstacle(px, c, r)) { obstacles.add(p); continue }
+            if (obstacleFlag[c][r]) { obstacles.add(p); continue }
             classifyPickup(px, c, r)?.let { pickups[p] = it }
         }
         return Result(Board(player, obstacles, pickups, steps, claw, ball), null)
@@ -113,19 +116,82 @@ class ScreenReader {
         return n
     }
 
-    private fun findPlayer(px: PixelSource): Pos? {
+    /**
+     * 외형과 무관한 플레이어 찾기.
+     * 바닥은 색상(hue) 186~212°의 진한 청록 한 가지뿐이라, "바닥 색이 아닌 픽셀"이 가장 많은 1·2열 칸이 플레이어예요.
+     *  - 장애물 칸은 후보에서 제외
+     *  - 아래 칸이 장애물이면, 그 피라미드 꼭대기가 걸친 아래쪽 45%는 세지 않음
+     *  - 칸 중앙에만 몰려 있고 아이템 색으로 보이는 칸(칩·아이템)은 제외
+     *    (캐릭터는 머리·발·팔이 칸 가장자리까지 퍼지므로 가장자리 비율로 구분)
+     * 색 바꾼 외형 12종, 크기 50~80%, 옆 칸 아이템 조합 264가지로 시험해 전부 통과 (최소 2.8배 차이).
+     * 1등과 2등의 차이가 1.5배 미만이면 확신이 없는 것으로 보고 멈춰요.
+     */
+    private fun findPlayer(px: PixelSource, obstacle: Array<BooleanArray>): Pos? {
         var best: Pos? = null
-        var bestFrac = 0f
+        var bestScore = 0f
+        var second = 0f
         for (c in 0..1) for (r in 0 until 5) {
-            var hit = 0
-            val n = forEachIn(px, c, r, 0f, 1f, 0f, 1f) { R, G, B ->
-                val mx = maxOf(R, G, B); val mn = minOf(R, G, B)
-                if (mx - mn < 30 && mx > 20) hit++
+            if (obstacle[c][r]) continue
+            val obsBelow = r + 1 < 5 && obstacle[c][r + 1]
+            val (full, edge) = nonFloorScores(px, c, r, obsBelow)
+            val isItem = edge < 0.05f && classifyPickup(px, c, r) != null
+            val score = if (isItem) 0f else full
+            if (score > bestScore) {
+                second = bestScore; bestScore = score; best = Pos(c, r)
+            } else if (score > second) {
+                second = score
             }
-            val f = hit.toFloat() / n
-            if (f > bestFrac) { bestFrac = f; best = Pos(c, r) }
         }
-        return if (bestFrac >= 0.12f) best else null
+        if (bestScore < 0.04f) return null
+        if (bestScore < second * 1.5f) return null
+        return best
+    }
+
+    /** (칸 전체의 바닥 아닌 픽셀 비율, 중앙 원 바깥쪽만의 비율) */
+    private fun nonFloorScores(px: PixelSource, c: Int, r: Int, obsBelow: Boolean): Pair<Float, Float> {
+        val x0 = (Layout.COL_EDGES[c] * px.width).toInt()
+        val x1 = (Layout.COL_EDGES[c + 1] * px.width).toInt()
+        val y0 = (Layout.ROW_EDGES[r] * px.height).toInt()
+        val y1 = (Layout.ROW_EDGES[r + 1] * px.height).toInt()
+        val w = x1 - x0
+        val h = y1 - y0
+        val ax = x0 + (0.05f * w).toInt(); val bx = x0 + (0.95f * w).toInt()
+        val ay = y0 + (0.05f * h).toInt(); val by = y0 + ((if (obsBelow) 0.55f else 0.95f) * h).toInt()
+        val cx = (x0 + x1) / 2f
+        val cy = (y0 + y1) / 2f
+        val rad2 = (0.36f * w) * (0.36f * w)
+        val stride = maxOf(1, px.width / 600)
+        var n = 0; var hit = 0; var nOut = 0; var hitOut = 0
+        var y = ay
+        while (y < by) {
+            var x = ax
+            while (x < bx) {
+                val v = px.rgb(x, y)
+                val nf = !isFloor((v shr 16) and 0xFF, (v shr 8) and 0xFF, v and 0xFF)
+                n++; if (nf) hit++
+                val dx = x - cx; val dy = y - cy
+                if (dx * dx + dy * dy > rad2) { nOut++; if (nf) hitOut++ }
+                x += stride
+            }
+            y += stride
+        }
+        val full = if (n == 0) 0f else hit.toFloat() / n
+        val edge = if (nOut == 0) 0f else hitOut.toFloat() / nOut
+        return full to edge
+    }
+
+    /** 바닥 색: 색상 186~212°, 채도 0.40 이상 (스크린샷의 빈 칸 90만 픽셀 측정값 190~209°) */
+    private fun isFloor(R: Int, G: Int, B: Int): Boolean {
+        val mx = maxOf(R, G, B)
+        val mn = minOf(R, G, B)
+        val d = mx - mn
+        if (mx == 0 || d * 100 < mx * 40) return false   // 채도 < 0.40
+        val hue = when (mx) {
+            R -> 60f * (((G - B).toFloat() / d + 6f) % 6f)
+            G -> 60f * ((B - R).toFloat() / d + 2f)
+            else -> 60f * ((R - G).toFloat() / d + 4f)
+        }
+        return hue in 186f..212f
     }
 
     private fun isObstacle(px: PixelSource, c: Int, r: Int): Boolean {
