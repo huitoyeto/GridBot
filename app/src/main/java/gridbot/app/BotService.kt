@@ -110,9 +110,23 @@ class BotService : AccessibilityService() {
                 setColor(Color.argb(160, 0, 0, 0))
             }
         }
+        val close = TextView(this).apply {
+            text = "✕ 끄기"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 16 * density
+                setColor(Color.rgb(190, 60, 60))
+            }
+            setOnClickListener { onCloseTapped(this) }
+        }
+        val gap = View(this).apply { minimumHeight = (6 * density).toInt() }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
+            addView(close)
+            addView(gap)
             addView(btn)
             addView(status)
         }
@@ -135,6 +149,26 @@ class BotService : AccessibilityService() {
         button = btn
         statusText = status
         setUi(false, "대기 중")
+    }
+
+    private var closeArmed = false
+
+    /** 실수로 누르는 걸 막기 위해 2초 안에 한 번 더 눌러야 꺼져요 */
+    private fun onCloseTapped(v: TextView) {
+        if (!closeArmed) {
+            closeArmed = true
+            v.text = "한 번 더 누르면 종료"
+            main.postDelayed({
+                closeArmed = false
+                v.text = "✕ 끄기"
+            }, 2000)
+            return
+        }
+        running = false
+        worker?.interrupt()
+        removeOverlay()
+        Toast.makeText(this, "그리드봇을 껐어요. 다시 쓰려면 접근성 설정에서 켜세요.", Toast.LENGTH_LONG).show()
+        disableSelf()   // 접근성 서비스 끄기 → 버튼도 사라짐
     }
 
     private fun removeOverlay() {
