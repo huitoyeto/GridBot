@@ -112,30 +112,33 @@ class BotService : AccessibilityService() {
         }
         val close = TextView(this).apply {
             text = "✕ 끄기"
-            textSize = 13f
+            textSize = 11f
             setTextColor(Color.WHITE)
-            setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
+            setPadding((10 * density).toInt(), (4 * density).toInt(), (10 * density).toInt(), (4 * density).toInt())
             background = GradientDrawable().apply {
-                cornerRadius = 16 * density
+                cornerRadius = 12 * density
                 setColor(Color.rgb(190, 60, 60))
             }
             setOnClickListener { onCloseTapped(this) }
         }
-        val gap = View(this).apply { minimumHeight = (6 * density).toInt() }
+        // 모든 요소를 "내용 크기만큼"으로 고정 (기본값은 가로 전체로 늘어나므로 반드시 지정)
+        fun wrap() = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.END }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
-            addView(close)
-            addView(gap)
-            addView(btn)
-            addView(status)
+            addView(close, wrap().apply { bottomMargin = (6 * density).toInt() })
+            addView(btn, wrap())
+            addView(status, wrap().apply { topMargin = (4 * density).toInt() })
         }
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
