@@ -51,7 +51,8 @@ object Layout {
     val CLAW_ROW = 0.8269f to 0.8482f
     val BALL_ROW = 0.8676f to 0.8890f
     const val DIGIT_X0 = 0.1724f
-    const val DIGIT_X1 = 0.3112f
+    /** 5자리+쉼표까지 들어가도록 넓힘. 오른쪽 초록 타이머는 글자 색으로 걸러냄 */
+    const val DIGIT_X1 = 0.4300f
 
     /** 에너지볼 버튼 중심 */
     const val BALL_BTN_X = 0.607f
@@ -229,32 +230,63 @@ class ScreenReader {
 
     // ---------------- 숫자 읽기 ----------------
 
+    /**
+     * 숫자 읽기 (최대 5자리, 99999까지).
+     *  - 검은 글자를 열 단위로 잘라 한 글자씩 비교
+     *  - 초록색이 섞인 글자(오른쪽 충전 타이머)를 만나면 거기서 멈춤
+     *  - 다른 글자보다 키가 절반 남짓밖에 안 되는 표시(쉼표 등)는 건너뜀
+     */
     private fun readNumber(px: PixelSource, row: Pair<Float, Float>): Int? {
         val x0 = (Layout.DIGIT_X0 * px.width).toInt()
-        val x1 = (Layout.DIGIT_X1 * px.width).toInt()
+        val x1 = minOf((Layout.DIGIT_X1 * px.width).toInt(), px.width)
         val y0 = (row.first * px.height).toInt()
         val y1 = (row.second * px.height).toInt()
         val w = x1 - x0
         val h = y1 - y0
         val dark = Array(h) { BooleanArray(w) }
         val colHas = BooleanArray(w)
+        val colGreen = IntArray(w)
         for (y in 0 until h) for (x in 0 until w) {
             val v = px.rgb(x0 + x, y0 + y)
-            val mx = maxOf((v shr 16) and 0xFF, (v shr 8) and 0xFF, v and 0xFF)
+            val R = (v shr 16) and 0xFF; val G = (v shr 8) and 0xFF; val B = v and 0xFF
+            val mx = maxOf(R, G, B)
             if (mx < 90) { dark[y][x] = true; colHas[x] = true }
+            if (G > 150 && G > R + 50 && G > B + 50) colGreen[x]++
         }
         val minWidth = maxOf(2, px.width * 3 / 1189)
-        val sb = StringBuilder()
+
+        // 1) 글자 덩어리(열 구간) 모으기 — 초록 글자(타이머)가 나오면 중단
+        val segs = ArrayList<IntArray>()   // [시작, 끝, 높이]
         var start = -1
         for (x in 0..w) {
             val on = x < w && colHas[x]
             if (on && start < 0) start = x
             if (!on && start >= 0) {
-                if (x - start >= minWidth) sb.append(matchDigit(dark, start, x) ?: return null)
+                if (x - start >= minWidth) {
+                    var green = 0
+                    for (xx in start until x) green += colGreen[xx]
+                    if (green * 20 > (x - start) * h) break     // 초록 픽셀 5% 이상 = 타이머
+                    var top = -1; var bot = -1
+                    for (y in 0 until h) {
+                        var any = false
+                        for (xx in start until x) if (dark[y][xx]) { any = true; break }
+                        if (any) { if (top < 0) top = y; bot = y }
+                    }
+                    segs.add(intArrayOf(start, x, bot - top + 1))
+                }
                 start = -1
             }
         }
-        if (sb.isEmpty() || sb.length > 3) return null
+        if (segs.isEmpty()) return null
+
+        // 2) 쉼표처럼 키 작은 표시는 빼고 숫자만 비교
+        val tallest = segs.maxOf { it[2] }
+        val sb = StringBuilder()
+        for (sg in segs) {
+            if (sg[2] * 10 < tallest * 6) continue
+            sb.append(matchDigit(dark, sg[0], sg[1]) ?: return null)
+        }
+        if (sb.isEmpty() || sb.length > 5) return null
         return sb.toString().toInt()
     }
 
