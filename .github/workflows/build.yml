@@ -4,13 +4,16 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -26,3 +29,13 @@ jobs:
         with:
           name: GridBot-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      # 휴대폰에서 바로 받을 수 있도록 Releases 페이지에 APK를 올림 (항상 최신 1개)
+      - name: Publish latest release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk GridBot.apk
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest GridBot.apk --title "GridBot 최신 빌드" --notes "자동 빌드 (${GITHUB_SHA::7})"

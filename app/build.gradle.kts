@@ -15,6 +15,16 @@ android {
         versionName = "1.0"
     }
 
+    // 고정 서명키: 빌드마다 서명이 바뀌면 업데이트 설치가 막히므로 저장소에 둔 키를 사용
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("gridbot-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
